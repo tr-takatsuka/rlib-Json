@@ -1,0 +1,7 @@
+# テスト集 (git clone して使う。README 参照)
+test/JSONTestSuite/
+test/json5-tests/
+
+# ビルド出力
+out/
+.vs/

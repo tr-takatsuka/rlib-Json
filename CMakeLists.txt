@@ -1,9 +1,9 @@
-﻿# CMakeList.txt : test の CMake プロジェクト。ソースを含めて、次を定義します:
-# プロジェクト専用ロジックはこちらです。
+﻿# CMakeLists.txt : rlib-json のルート。Json.h はヘッダだけで使えるので、ここでビルドするものはありません。
+# テストは test フォルダにあります。
 #
 cmake_minimum_required (VERSION 3.8)
 
-project ("test")
+project ("rlib_json")
 
 # デフォルトは Release ビルド
 if(NOT CMAKE_BUILD_TYPE)
@@ -15,10 +15,6 @@ endif()
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# ソースをこのプロジェクトの実行可能ファイルに追加します。
-add_executable (test
-	"./main.cpp"
-	"./Json_test.cpp"
-)
-
-# TODO: テストを追加し、必要な場合は、ターゲットをインストールします。
+# テスト (ctest で実行できる)
+enable_testing()
+add_subdirectory (test)

@@ -5,15 +5,19 @@ JSON パーサーです。C++11～C++20をサポートしています。
 
 + JSON 仕様に沿ったデータ構造クラスに、パース(parse)と出力(stringify)機能を付加したものです。
 + 1つのヘッダーファイルで動作します。boost などの外部ライブラリには依存していません。
-+ JSON5 の一部仕様を実装しています。(オプションで無効に出来ます)
-  + コメント付きJSONをパース可能です。
-  + 末尾のカンマ(最後のカンマ)を許可します。
++ JSON5 に対応しています。パースの既定は JSON5 です。(JSON5 は JSON の上位互換なので、正しい JSON もパースできます)
+  + ParseOptions::json() で、厳密な JSON (コメントと末尾のカンマも不可) になります。機能ごとに切り替えることもできます。
+  + ParseOptions::json() で、JSONTestSuite の全テスト(y_, n_)に合格します。(test/json_conformance.cpp で確認できます)
+  + 既定 (JSON5) で、json5/json5-tests の全テストに合格します。(test/json5_conformance.cpp で確認できます)
+  + 出力 (stringify) の既定は JSON です。NaN, Infinity は null になります。(JavaScript の JSON.stringify() と同じ)
+    Stringify::Format::json5() を指定すると JSON5 (NaN, Infinity をそのまま出力) になります。
+  + 詳細は後述の「JSON5 のオプション」を参照してください。
 + JSON Pointer を実装しています。
 + 初期化子リストでの構築が可能です。
 + 参照や編集等で例外は発生しない設計です。( at() 関数を除く)
   + 範囲外の読み込みはデフォルト値が取得され、書き込みの場合は要素を作成します。
 + javascript と違い、数値は浮動小数点数(double)と整数(std::intmax_t)に区別しています。
-+ 入出力は std::string(UTF-8), std::u8string をサポートしています。
++ 入出力は std::string(UTF-8), std::u8string 及び std::string_view, std::u8string_view をサポートしています。
   + パース処理のストリーム入力には非対応です。
 
 ・使い方例
@@ -57,21 +61,60 @@ JSON パーサーです。C++11～C++20をサポートしています。
 	} catch (std::out_of_range& e) {						// 範囲外参照
 		std::cerr << e.what() << std::endl;
 	}
+
+・JSON5 のオプション
+	const Json j = Json::parse("{a: 'x', b: 0xFF, c: +.5,}");			// 既定は JSON5
+	Json::ParseOptions oj = Json::ParseOptions::json();					// 厳密な JSON (コメントと末尾のカンマも不可)
+	Json::ParseOptions o = Json::ParseOptions::json();					// 厳密な JSON を土台に、個別に有効にする場合
+	o.singleQuote = true;
+	std::string s = j.stringify(Json::Stringify::Format::json5());		// JSON5 で出力
+
+	ParseOptions の既定 と json5() は、全機能が有効です。 json() は、全機能が無効です。
+	オプション            内容
+	comment               コメント (行コメントとブロックコメント)
+	trailingComma         配列とオブジェクトの末尾のカンマ
+	allowRawControlChars  文字列内の生の制御文字(タブなど)。改行 LF, CR は常に不可
+	hexNumber             16進数 0xFF -0x10
+	nonFinite             Infinity -Infinity NaN
+	plusSign              数値の先頭の + (+1 +1.5)
+	leadingDecimalPoint   整数部のない小数 (.5 -.5)
+	trailingDecimalPoint  小数部のない小数点 (1. -2.e3)
+	extendedWhitespace    JSON5 の空白 (VT, FF, NBSP, U+2028, U+2029, BOM など)。無効なら SP, TAB, LF, CR だけ (文書の先頭の BOM は読み飛ばす)
+	extendedEscape        文字列内の \' \v \0 \xHH と、任意の文字のエスケープ (\a は a)
+	lineContinuation      文字列内の \ + 改行 (LF, CR, CRLF, U+2028, U+2029) を行継続として無視
+	singleQuote           ' で囲んだ文字列 (キーも)。' の中の \' は extendedEscape が無効でも使える
+	unquotedKey           引用符なしのキー {name: 1, $a: 2, 名前: 3} (\uXXXX も可)
+
+	maxDepth              配列とオブジェクトの入れ子の最大の深さ。超えたらエラー。 既定は 512  (json() も同じ)
+	                      コピー・比較・出力・破棄は再帰処理なので、深すぎるデータでスタックを使い切って異常終了するのを防ぐための制限
+
+	注意
+	+ 以前のバージョン(1.0.x)では、既定は JSON 準拠(コメントと末尾のカンマだけ許可)でした。
+	  パースの成功・失敗で JSON かどうかを判定している場合は、ParseOptions::json() を指定してください。
+	+ 先頭が 0 の整数 01 は、JSON でも JSON5 でも不正なので、常にエラーです。
+	+ 行コメント // は、LF, CR, U+2028, U+2029 で終わります。
+	+ 引用符なしキーの非 ASCII 文字は、空白類以外を許可します。(JSON5 の仕様より寛容です)
+	+ 数値の範囲を超える値(1e999 など)は、エラーです。(JSON5 では Infinity)
+	+ NaN は、NaN どうしが等しく、他のどの値よりも大きいものとして比較します。(std::map, set のキーにするため)
 */
 #pragma once
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
-#include <codecvt>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <regex>
 #include <sstream>
+#include <stdexcept>
+#include <string>
 #include <tuple>
 #include <vector>
+// #include <codecvt>			// std::wstring_convert版
+
 
 namespace rlib
 {
@@ -79,7 +122,7 @@ namespace rlib
 	public:
 		// version (major, minor, patch)
 		static std::tuple<int, int, int> version() {
-			return std::make_tuple(1, 0, 5);
+			return std::make_tuple(1, 1, 0);
 		}
 		enum class Type {
 			Null,		// null (デフォルト)
@@ -182,12 +225,16 @@ namespace rlib
 			clear();
 		}
 
+		// 比較について
+		//   浮動小数点数の NaN は、NaN どうしを等しいものとして扱い (NaN == NaN は true)、他のどの値よりも大きいものとして扱う。
+		//   (double の通常の比較では NaN == NaN が false になり、std::map / std::set のキーにしたときに順序が壊れる(他のキーが上書きされる)ため。
+		//    JavaScript の Map / Set の NaN の扱い(SameValueZero)と同様)
 		bool operator==(const JsonT& s) const {
 			if (m_type == s.m_type) {
 				switch (m_type) {
 				case Type::Null:	return true;
 				case Type::Bool:	return m_bool == s.m_bool;
-				case Type::Float:	return m_float == s.m_float;
+				case Type::Float:	return m_float == s.m_float || (std::isnan(m_float) && std::isnan(s.m_float));	// NaN どうしは等しい
 				case Type::Int:		return m_int == s.m_int;
 				case Type::String:	return m_string == s.m_string;
 				case Type::Array:	return m_array == s.m_array;
@@ -206,7 +253,10 @@ namespace rlib
 				switch (m_type) {
 				case Type::Null:	return false;
 				case Type::Bool:	return m_bool < s.m_bool;
-				case Type::Float:	return m_float < s.m_float;
+				case Type::Float:	// NaN は最大 (NaN どうしは等しい)
+					if (std::isnan(m_float)) return false;
+					if (std::isnan(s.m_float)) return true;
+					return m_float < s.m_float;
 				case Type::Int:		return m_int < s.m_int;
 				case Type::String:	return m_string < s.m_string;
 				case Type::Array:	return m_array < s.m_array;
@@ -462,7 +512,7 @@ namespace rlib
 							json += "\"" + r + "\",";
 						}
 						return "[" + json + "]";
-					}());
+					}(), ParseOptions::json5());				// 参照トークンは任意の文字を含み得る (生の制御文字も許可する)
 					if (!j.isType(Type::Array) || j.template get<Array>().size() <= 0) throw std::out_of_range("invalid key");	// failsae
 					const auto& a = j.template get<Array>();
 					if (!a[0].template get<string>().empty()) throw std::out_of_range("invalid key");	// 先頭の/の前に文字がある場合はNG
@@ -507,7 +557,7 @@ namespace rlib
 					case Type::Array:
 					{
 						std::smatch m;
-						static const std::regex re("^[0-9]+$");
+						static const std::regex re("^(0|[1-9][0-9]*)$");		// RFC 6901 の array-index (先頭ゼロは不可)
 						if (!regex_search(s, m, re)) throw std::out_of_range("invalid key");	// 整数以外はthrow
 						const auto n = std::stoull(s);
 						if (n > (std::numeric_limits<size_t>::max)()) throw std::out_of_range("invalid key");
@@ -529,6 +579,7 @@ namespace rlib
 			return *p;
 		}
 
+	public:
 		// parse error
 		struct ParseException : public std::runtime_error {
 			const size_t position;
@@ -540,12 +591,59 @@ namespace rlib
 
 		// parse 設定
 		struct ParseOptions {
-			bool comment;		// true:コメント有効
-			bool trailingComma; // true:末尾のカンマを許可
+			bool comment;				// true:コメント有効
+			bool trailingComma;			// true:末尾のカンマを許可
+			bool allowRawControlChars;	// true:文字列内のエスケープされていない制御文字(U+0000～U+001F。タブなど)を許可 (JSON5 の仕様)  false:不正としてエラー (JSON の仕様)  ※ 改行(LF, CR)はどちらでも不正
+			bool hexNumber;				// true:16進数を許可 (JSON5)  例: 0xFF -0x10  (整数の範囲を超える場合は浮動小数点数)
+			bool nonFinite;				// true:Infinity, -Infinity, NaN を許可 (JSON5)  (浮動小数点数になる)
+			bool plusSign;				// true:数値の先頭の + を許可 (JSON5)  例: +1 +1.5 (nonFinite が有効なら +Infinity も)
+			bool leadingDecimalPoint;	// true:整数部のない小数を許可 (JSON5)  例: .5 -.5
+			bool trailingDecimalPoint;	// true:小数部のない小数点を許可 (JSON5)  例: 1. -2.e3  (JSON では不正)
+			bool extendedWhitespace;	// true:JSON5 の空白を許可 (JSON5)  VT, FF, NBSP, U+2028, U+2029, BOM(U+FEFF) と Unicode の空白類。  false:SP, TAB, LF, CR だけ (JSON の仕様。先頭の BOM は読み飛ばす)
+			bool extendedEscape;		// true:文字列内の拡張エスケープを許可 (JSON5)  \'  \v  \0  \xHH  と、任意の文字のエスケープ(\a は a になる)  ※ \1～\9 や \0 の直後の数字は不可
+			bool lineContinuation;		// true:文字列内の行継続を許可 (JSON5)  "\" の直後の改行(LF, CR, CRLF, U+2028, U+2029)は無視されて、文字列が次の行に続く
+			bool singleQuote;			// true:シングルクォート ' で囲んだ文字列(キーも)を許可 (JSON5)  例: 'abc'  "a'b" 'a"b'  ※ ' で囲んだ中の \' は、extendedEscape が無効でも使える
+			bool unquotedKey;			// true:引用符なしのオブジェクトのキーを許可 (JSON5)  例: {name:1, $a:2, _b:3, 名前:4} キーに使える文字: 英数字(先頭は数字以外), '_', '$', 非ASCII文字(空白類を除く)。予約語(true, null など)も可。  \uXXXX によるエスケープも可
+			size_t maxDepth;			// 配列とオブジェクトの入れ子の最大の深さ。超えたらエラー  (破棄・比較・出力は再帰処理なので、深すぎるとスタックを使い切って異常終了するのを防ぐ。 JSON の仕様には制限はない)
+			// 既定は JSON5 (全機能が有効)。 JSON として不正なものも受理する。 厳密な JSON は json() を使う
 			ParseOptions()
 				: comment(true)
 				, trailingComma(true)
+				, allowRawControlChars(true)
+				, hexNumber(true)
+				, nonFinite(true)
+				, plusSign(true)
+				, leadingDecimalPoint(true)
+				, trailingDecimalPoint(true)
+				, extendedWhitespace(true)
+				, extendedEscape(true)
+				, lineContinuation(true)
+				, singleQuote(true)
+				, unquotedKey(true)
+				, maxDepth(512)
 			{}
+			// 厳密な JSON の設定 (コメントと末尾のカンマも不可。全機能が無効)
+			static ParseOptions json() {
+				ParseOptions o;
+				o.comment = false;
+				o.trailingComma = false;
+				o.allowRawControlChars = false;
+				o.hexNumber = false;
+				o.nonFinite = false;
+				o.plusSign = false;
+				o.leadingDecimalPoint = false;
+				o.trailingDecimalPoint = false;
+				o.extendedWhitespace = false;
+				o.extendedEscape = false;
+				o.lineContinuation = false;
+				o.singleQuote = false;
+				o.unquotedKey = false;
+				return o;
+			}
+			// JSON5 の仕様に合わせた設定 (既定と同じ)
+			static ParseOptions json5() {
+				return ParseOptions();
+			}
 		};
 
 		// JSON文字列をパース
@@ -567,7 +665,7 @@ namespace rlib
 				}flags;
 				std::vector<JsonT*>		parents;
 				stringtype::const_iterator	it;
-				stringtype::const_iterator	itLineEnd;
+				std::map<string, std::regex>	regexCache;	// std::regexのキャッシュ
 
 				State(const stringtype& s, const ParseOptions& o)
 					:json(s), opt(o), parents{ &result }, it(json.cbegin())
@@ -577,24 +675,24 @@ namespace rlib
 				}
 
 				// 値セット共通処理
-				void setValue(const JsonT& value) {
+				void setValue(JsonT&& value) {
 					auto& parent = **parents.rbegin();
 					switch (flags.value) {						// 値
 					case 1:											// オブジェクトの中の値
 						assert(parent.isNull());
-						parent = value;
+						parent = std::move(value);
 						parents.pop_back();
 						flags.all = 0;								// 次トークン
 						flags.end = 2;								// オブジェクト終了あるいはカンマ
 						return;
 					case 2:										// 配列の値
 						if (!parent.isType(Type::Array)) throw ParseException("", json, it);
-						parent[parent.m_array.size()] = value;
+						parent[parent.m_array.size()] = std::move(value);
 						flags.all = 0;								// 次トークン
 						flags.end = 4;								// 配列終了あるいはカンマ
 						return;
 					case 3:										// それ以外の値
-						parent = value;
+						parent = std::move(value);
 						flags.all = 0;								// 次トークン
 						flags.bFinish = true;						// 文末
 						return;
@@ -623,6 +721,214 @@ namespace rlib
 						}
 					}
 				};
+
+				// 位置 it の "\uXXXX" (UTF-16 のサロゲートペアを含む) を読み、UTF-8 にして返す。it は次の位置に進む
+				string readUnicodeEscape() {
+					const auto end = json.cend();
+					// "\u" の後の4桁の16進数を読む (不正なら -1)
+					const auto hex4 = [&](stringtype::const_iterator p) -> int {
+						if (end - p < 4) return -1;
+						int v = 0;
+						for (int i = 0; i < 4; i++) {
+							const char c = p[i];
+							int d;
+							if (c >= '0' && c <= '9')		d = c - '0';
+							else if (c >= 'a' && c <= 'f')	d = c - 'a' + 10;
+							else if (c >= 'A' && c <= 'F')	d = c - 'A' + 10;
+							else return -1;
+							v = v * 16 + d;
+						}
+						return v;
+					};
+
+					char16_t u[2];
+					size_t n = 0;
+					const int cp = hex4(it + 2);
+					if (cp < 0) throw ParseException("", json, it);
+					u[n++] = static_cast<char16_t>(cp);
+					it += 6;
+					if (cp >= 0xD800 && cp <= 0xDBFF) {		// 上位サロゲート: 下位サロゲートが続く必要がある
+						if (end - it < 6 || it[0] != '\\' || it[1] != 'u') throw ParseException("", json, it);
+						const int lo = hex4(it + 2);
+						if (lo < 0xDC00 || lo > 0xDFFF) throw ParseException("", json, it);
+						u[n++] = static_cast<char16_t>(lo);
+						it += 6;
+					} else if (cp >= 0xDC00 && cp <= 0xDFFF) {	// 下位サロゲート単独は不正
+						throw ParseException("", json, it);
+					}
+					// ここまでで u[] は正しい UTF-16 (1文字か、サロゲートペア)。
+
+					// UTF-16 → UTF-8 変換 (不正なサロゲートは throw std::range_error)
+					auto utf16ToUtf8 = [](const char16_t* p, size_t n) noexcept(false) {
+#if 0	// std::wstring_convert
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4996)
+						return std::wstring_convert<std::codecvt_utf8_utf16<uint16_t>, uint16_t>().to_bytes(reinterpret_cast<const uint16_t*>(p), reinterpret_cast<const uint16_t*>(p + n));	// 範囲指定。c_str() だと \u0000 で終端と見なされて空になる
+#pragma warning(pop)
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+						return std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().to_bytes(p, p + n);	// 範囲指定。c_str() だと \u0000 で終端と見なされて空になる
+#pragma GCC diagnostic pop
+#endif
+#else	// 自前処理
+						std::string r;
+						for (size_t i = 0; i < n; i++) {
+							std::uint32_t cp = p[i];
+							if (cp >= 0xD800 && cp <= 0xDBFF) {						// 上位サロゲート: 下位サロゲートが続く必要がある
+								if (i + 1 >= n || p[i + 1] < 0xDC00 || p[i + 1] > 0xDFFF) throw std::range_error("invalid utf-16");
+								cp = 0x10000 + ((cp - 0xD800) << 10) + (p[i + 1] - 0xDC00);
+								i++;
+							} else if (cp >= 0xDC00 && cp <= 0xDFFF) {				// 下位サロゲート単独は不正
+								throw std::range_error("invalid utf-16");
+							}
+							if (cp < 0x80) {
+								r += static_cast<char>(cp);
+							} else if (cp < 0x800) {
+								r += static_cast<char>(0xC0 | (cp >> 6));
+								r += static_cast<char>(0x80 | (cp & 0x3F));
+							} else if (cp < 0x10000) {
+								r += static_cast<char>(0xE0 | (cp >> 12));
+								r += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+								r += static_cast<char>(0x80 | (cp & 0x3F));
+							} else {
+								r += static_cast<char>(0xF0 | (cp >> 18));
+								r += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+								r += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+								r += static_cast<char>(0x80 | (cp & 0x3F));
+							}
+						}
+						return r;
+#endif
+					};
+					return utf16ToUtf8(u, n);
+				}
+
+				// 位置 p が空白ならそのバイト数、空白でなければ 0
+				//   extended が false なら JSON の空白 (SP, TAB, LF, CR) だけ。ただし文書の先頭の BOM は空白として扱う
+				size_t whitespaceLen(stringtype::const_iterator p, bool extended) const {
+					if (!extended) {
+						const size_t rest = static_cast<size_t>(json.cend() - p);
+						if (rest == 0) return 0;
+						if (*p == '\x20' || *p == '\x09' || *p == '\x0A' || *p == '\x0D') return 1;
+						static const stringtype::value_type bom[] = { '\xEF', '\xBB', '\xBF' };	// U+FEFF BOM
+						if (p == json.cbegin() && rest >= sizeof(bom) && std::equal(bom, bom + sizeof(bom), p)) return sizeof(bom);
+						return 0;
+					}
+					static const std::initializer_list<stringtype::value_type> tbl[] = {	// 空白テーブル
+						{ '\x20' },{ '\x09' },{ '\x0A' },{ '\x0B' },{ '\x0C' },{ '\x0D' },	// SP \t \n \v \f \r
+						{ '\xC2', '\xA0' },			// U+00A0 NBSP
+						{ '\xE1', '\x9A', '\x80' },	// U+1680
+						{ '\xE2', '\x80', '\x80' },	// U+2000
+						{ '\xE2', '\x80', '\x81' },	// U+2001
+						{ '\xE2', '\x80', '\x82' },	// U+2002
+						{ '\xE2', '\x80', '\x83' },	// U+2003
+						{ '\xE2', '\x80', '\x84' },	// U+2004
+						{ '\xE2', '\x80', '\x85' },	// U+2005
+						{ '\xE2', '\x80', '\x86' },	// U+2006
+						{ '\xE2', '\x80', '\x87' },	// U+2007
+						{ '\xE2', '\x80', '\x88' },	// U+2008
+						{ '\xE2', '\x80', '\x89' },	// U+2009
+						{ '\xE2', '\x80', '\x8A' },	// U+200A
+						{ '\xE2', '\x80', '\xA8' },	// U+2028 LS
+						{ '\xE2', '\x80', '\xA9' },	// U+2029 PS
+						{ '\xE2', '\x80', '\xAF' },	// U+202F
+						{ '\xE2', '\x81', '\x9F' },	// U+205F
+						{ '\xE3', '\x80', '\x80' },	// U+3000
+						{ '\xEF', '\xBB', '\xBF' },	// U+FEFF BOM
+					};
+					const size_t rest = static_cast<size_t>(json.cend() - p);
+					for (const auto& w : tbl) {
+						if (w.size() <= rest && std::equal(w.begin(), w.end(), p)) return w.size();	// 一致?
+					}
+					return 0;
+				}
+
+				// 空白を読み飛ばす
+				void skipWhitespace() {
+					while (it != json.cend()) {
+						const size_t n = whitespaceLen(it, opt.extendedWhitespace);
+						if (n == 0) break;									// 空白ではない
+						it += n;
+					}
+				}
+
+				// 位置 it が引用符なしのキー(識別子)なら、それを読んで out に設定し、it を次の位置に進めて true を返す。識別子でなければ false (it は動かない)
+				// 先頭: 英字, '_', '$', 非ASCII文字(空白類を除く), \uXXXX   2文字目以降: 先頭に使える文字と数字
+				bool readIdentifier(string& out) {
+					const auto start = it;
+					string r;
+					auto p = start;
+					while (p != json.cend()) {
+						unsigned char c = static_cast<unsigned char>(*p);
+						if (c == '\\') {											// \uXXXX
+							if (json.cend() - p < 2 || p[1] != 'u') break;
+							it = p;
+							const string d = readUnicodeEscape();					// 不正なら throw
+							p = it;
+							it = start;
+							if (d.size() == 1) c = static_cast<unsigned char>(d[0]);	// ASCII は直接書いた場合と同じ規則で判定する
+							else { r += d; continue; }
+							const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$' || (c >= '0' && c <= '9' && !r.empty());
+							if (!ok) throw ParseException("", json, p);
+							r += d;
+							continue;
+						}
+						const bool ascii = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$';
+						const bool digit = (c >= '0' && c <= '9');
+						if (!(ascii || (digit && !r.empty()) || (c >= 0x80 && whitespaceLen(p, true) == 0))) break;
+						r += *p;
+						++p;
+					}
+					if (p == start) return false;
+					out = r;
+					it = p;
+					return true;
+				}
+
+				// 文字列を読み込んだときの共通処理 (オブジェクトのキーならキーとして、そうでなければ値として設定する)
+				void setString(const string& text) {
+					if (flags.objectKey == 1) {							// オブジェクトのキーなら
+						auto& parent = **parents.rbegin();
+						assert(parent.isType(Type::Map));
+						auto& v = parent[text];
+						v.clear();										// 2度目以降の登場は後勝ち(JSONの仕様)
+						parents.push_back(&v);
+						flags.all = 0;									// 次トークン
+						flags.objectKey = 2;							// オブジェクトのキーの後のコロン
+						return;
+					}
+					setValue(JsonT(text));
+				}
+
+				// コメントを読み飛ばす (opt.comment が有効で、現在位置がコメントの開始のとき)
+				// 戻り値 true:コメントを読み飛ばした false:コメントではない
+				bool skipComment() {
+					if (!opt.comment) return false;
+					const size_t rest = static_cast<size_t>(json.cend() - it);
+					static const stringtype::value_type lineOpen[] = { '/', '/' };	// "//" 行コメントの開始
+					if (rest >= sizeof(lineOpen) && std::equal(lineOpen, lineOpen + sizeof(lineOpen), it)) {
+						// 行コメントは、改行 (LF, CR, U+2028, U+2029) で終わる
+						auto p = it + sizeof(lineOpen);
+						while (p != json.cend()) {
+							if (*p == '\n' || *p == '\r') { ++p; break; }
+							if (json.cend() - p >= 3 && p[0] == '\xE2' && p[1] == '\x80' && (p[2] == '\xA8' || p[2] == '\xA9')) { p += 3; break; }	// U+2028, U+2029
+							++p;
+						}
+						it = p;
+						return true;
+					}
+					static const stringtype::value_type blockOpen[] = { '/', '*' };	// "/*" ブロックコメントの開始
+					if (rest >= sizeof(blockOpen) && std::equal(blockOpen, blockOpen + sizeof(blockOpen), it)) {
+						static const stringtype::value_type close[] = { '*', '/' };	// "*/" ブロックコメントの終了
+						const auto p = std::search(it + sizeof(blockOpen), json.cend(), close, close + sizeof(close));
+						if (p == json.cend()) throw ParseException("", json, it + sizeof(blockOpen));	// 閉じていない
+						it = p + sizeof(close);
+						return true;
+					}
+					return false;
+				}
 			}state(sJson, opt);
 
 			try {
@@ -630,29 +936,33 @@ namespace rlib
 					if (state.flags.all == 0) throw ParseException("", state.json, state.it);
 					if (state.parents.empty()) throw ParseException("", state.json, state.it);
 
+					state.skipWhitespace();							// 空白を読み飛ばす
+					if (state.skipComment()) continue;			// コメントを読み飛ばす
+
 					// 終了?
 					if (state.it == state.json.cend()) {
 						if (!state.flags.bFinish) throw ParseException("", state.json, state.it);
 						break;
 					}
+					if (state.flags.bFinish) throw ParseException("", state.json, state.it);	// 文末の後(値が完結した後)に、空白とコメント以外の文字がある
+
+					// 引用符なしのキー
+					if (state.opt.unquotedKey && state.flags.objectKey == 1) {
+						string key;
+						if (state.readIdentifier(key)) {
+							state.setString(key);
+							continue;
+						}
+					}
 
 					std::match_results<stringtype::const_iterator> m;
-					// 先頭の行末を取得 (VisualC++ の regex は ^ が各行の先頭にヒットしてしまうので１行単位で処理する)
-					state.itLineEnd = regex_search(state.it, state.json.end(), m, std::regex("\n")) ? m[0].second : state.json.cend();
-					// 空行なら次へ
-					if (!regex_search(state.it, state.itLineEnd, m, std::regex(R"([^\s])"))) {
-						state.it = state.itLineEnd;
-						continue;
-					}
 
 					// トークン取得
 					const string sToken = [&] {
-						auto& f = state.flags;
 						string s;
-						if (state.opt.comment) s += R"((\/\/)|(\/\*))"	"|";// コメント
-						if (f.bFinish)	s += "\\S"			"|";			// 文末
-						if (f.bBegin)	s += "\\{|\\["		"|";			// オブジェクトあるいは配列の開始
-						switch (f.end) {
+						const string quote = state.opt.singleQuote ? "[\"']" : "\\\"";		// 文字列の開始(" あるいは ' )
+						if (state.flags.bBegin)	s += "\\{|\\["		"|";			// オブジェクトあるいは配列の開始
+						switch (state.flags.end) {
 						case 0:									break;
 						case 1:		s += "\\}"				"|"; break;		// オブジェクト終了
 						case 2:		s += "\\}|\\,"			"|"; break;		// オブジェクト終了あるいはカンマ
@@ -660,42 +970,155 @@ namespace rlib
 						case 4:		s += "\\]|\\,"			"|"; break;		// 配列終了あるいはカンマ
 						default:	assert(false);
 						}
-						switch (f.objectKey) {
+						switch (state.flags.objectKey) {
 						case 0:									break;
-						case 1:		s += "\\\""				"|"; break;		// オブジェクトのキー(の最初の " )
+						case 1:		s += quote + "|";			break;		// オブジェクトのキー(の最初の " あるいは ' )
 						case 2:		s += ":"				"|"; break;		// オブジェクトのキーの後のコロン
 						default:	assert(false);
 						}
-						if (f.value) s +=
-							"\\\""										"|"	// 値 文字列(の最初の " )
-							"true|false|null"							"|"	// 値 true|false|null
-							"(-?[0-9]+(\\.[0-9]*)?([eE][+-]?[0-9]+)?)"	"|";// 値 浮動小数点表記 (頭に"+"が付く数値はエラー扱い)
+						if (state.flags.value) {
+							// 数値 (整数部の先頭が0の数値(01など)は不正。選択肢は先に書いたものが優先されるので、16進数は10進数より前に置く)
+							string number;
+							if (state.opt.hexNumber)	number += "0[xX][0-9a-fA-F]+|";				// 16進数
+							if (state.opt.nonFinite)	number += "Infinity|NaN|";					// 無限大、非数
+							const string frac = state.opt.trailingDecimalPoint ? "\\.[0-9]*" : "\\.[0-9]+";	// 小数部 (1. を許可するか)
+							number += state.opt.leadingDecimalPoint
+								? "(?:(?:0|[1-9][0-9]*)(?:" + frac + ")?|\\.[0-9]+)(?:[eE][+-]?[0-9]+)?"	// 10進数 (.5 を許可)
+								: "(?:0|[1-9][0-9]*)(?:" + frac + ")?(?:[eE][+-]?[0-9]+)?";				// 10進数
+							s +=
+								quote + "|"	// 値 文字列(の最初の " あるいは ' )
+								"true|false|null"							"|"	// 値 true|false|null
+								"(" + string(state.opt.plusSign ? "[+-]?" : "-?") + "(?:" + number + "))" + "|";	// 値 数値
+						}
 						s.pop_back();	// 末尾の "|" を取る
-						const std::regex re("^\\s*(" + s + ")");
-						if (regex_search(state.it, state.itLineEnd, m, re)) {
-							state.it = m[0].second;			// 次の位置
+						auto ic = state.regexCache.find(s);
+						if (ic == state.regexCache.end()) ic = state.regexCache.insert(std::make_pair(s, std::regex("(" + s + ")"))).first;
+						if (regex_search(state.it, state.json.cend(), m, ic->second, std::regex_constants::match_continuous)) {
+							state.it = m[0].second;		// 次の位置
 							return m[1].str();
 						}
 						return string();
 					}();
 
+					// 文字列を読み込む (開始の " あるいは ' は読み込み済み)
+					static const std::function<void(State&)> parseString = [](State& state) {
+						const string sText = [&]() {			// 文字列デコード (開始のクォートは読み込み済み)
+							string result;
+							auto& it = state.it;
+							const char quote = *(it - 1);			// 開始のクォート (" あるいは ' )。同じ文字で終わる
+							const auto end = state.json.cend();
+							const bool allowRawCtl = state.opt.allowRawControlChars;
+							const bool allowExt = state.opt.extendedEscape;
+							const bool allowLineCont = state.opt.lineContinuation;
+							while (true) {
+								const auto begin = it;
+								while (it != end && *it != quote && *it != '\\' && *it != '\n' && *it != '\r' && (allowRawCtl || static_cast<unsigned char>(*it) >= 0x20)) ++it;	// 通常の文字をまとめて取得
+								result.append(begin, it);
+								if (it == end) throw ParseException("", state.json, it);		// 文字列が閉じていない
+								if (*it == quote) {								// 文字列終了
+									++it;
+									break;
+								}
+								if (*it != '\\') throw ParseException("", state.json, it);	// 文字列内の生の改行、あるいはエスケープされていない制御文字
+								if (end - it < 2) throw ParseException("", state.json, it);
+
+								{// 行継続 "\" + 改行 (LF, CR, CRLF, U+2028, U+2029)
+									const auto before = it;
+									if (it[1] == '\n') {		// LF
+										it += 2;					// 次の位置
+									} else if (it[1] == '\r') {	// CR,CRLF
+										it += ((end - it >= 3 && it[2] == '\n') ? 3 : 2);		// 次の位置
+									} else if (end - it >= 4 && it[1] == '\xE2' && it[2] == '\x80' && (it[3] == '\xA8' || it[3] == '\xA9')) {	// U+2028, U+2029
+										it += 4;					// 次の位置
+									}
+									if (before != it) {
+										if (!allowLineCont) throw ParseException("", state.json, it);
+										continue;
+									}
+								}
+
+								// 単純なエスケープ
+								if ([&] {
+									switch (it[1]) {
+									case '"':	result += '"';	break;
+									case '\\':	result += '\\';	break;
+									case '/':	result += '/';	break;
+									case 'b':	result += '\b';	break;
+									case 'f':	result += '\f';	break;
+									case 'n':	result += '\n';	break;
+									case 'r':	result += '\r';	break;
+									case 't':	result += '\t';	break;
+									default: return false;	// それ以外
+									}
+									it += 2;	// 次の位置
+									return true;	// continue
+								}()) continue;
+
+								if (it[1] == 'u') {		// "\uXXXX" UTF-16 → UTF-8
+									result += state.readUnicodeEscape();
+									continue;
+								}
+
+								// ' で囲んだ文字列の中の \' は、extendedEscape が無効でも使える (そうでないと ' を書けない)
+								if (it[1] == '\'' && quote == '\'') {
+									result += '\'';
+									it += 2;
+									continue;
+								}
+
+								// これ以降はJSON5（allowExt）の処理のみ
+								if (!allowExt) throw ParseException("", state.json, it);
+
+								if (it[1] == '\'') {
+									result += '\'';
+									it += 2;
+									continue;
+								}
+								if (it[1] == 'v') {
+									result += '\v';
+									it += 2;
+									continue;
+								}
+								if (it[1] == '0') {	// "\0" (直後に数字が続く場合は不可)
+									if (end - it >= 3 && it[2] >= '0' && it[2] <= '9') throw ParseException("", state.json, it);
+									result += '\0';
+									it += 2;
+									continue;
+								}
+								if (it[1] == 'x') {	// "\xHH" (U+00HH)
+									if (end - it < 4) throw ParseException("", state.json, it);
+									int cp = 0;
+									for (int k = 2; k < 4; k++) {
+										const char c = it[k];
+										int d;
+										if (c >= '0' && c <= '9')		d = c - '0';
+										else if (c >= 'a' && c <= 'f')	d = c - 'a' + 10;
+										else if (c >= 'A' && c <= 'F')	d = c - 'A' + 10;
+										else throw ParseException("", state.json, it);
+										cp = cp * 16 + d;
+									}
+									if (cp < 0x80) {									// UTF-8 に変換
+										result += static_cast<char>(cp);
+									} else {
+										result += static_cast<char>(0xC0 | (cp >> 6));
+										result += static_cast<char>(0x80 | (cp & 0x3F));
+									}
+									it += 4;
+									continue;
+								}
+
+								// その他
+								if (it[1] >= '1' && it[1] <= '9') throw ParseException("", state.json, it); // 数字は不可 ("\0" 以外)
+								++it;												// "\" だけ読み飛ばす。次の文字は通常の文字として取り込まれる (\a は a)
+								continue;
+							}
+							return result;
+						}();
+
+						state.setString(sText);
+					};
+
 					static const std::map<string, std::function<void(State&)>> mapToken{
-
-						{ "//", [](State& state) {		// コメント
-							std::match_results<stringtype::const_iterator> m;
-							if (!regex_search(state.it, state.json.cend(), m, std::regex(".*(\n|$)"))) {		// 改行まで
-								throw ParseException("", state.json, state.it);
-							}
-							state.it = m[0].second;
-						} },
-
-						{ "/*", [](State& state) {		// コメント
-							std::match_results<stringtype::const_iterator> m;
-							if (!regex_search(state.it, state.json.cend(), m, std::regex(R"(\*\/)"))) {		// 閉じるまで
-								throw ParseException("", state.json, state.it);
-							}
-							state.it = m[0].second;
-						} },
 
 						{ "{", [](State& state) {		// オブジェクト開始
 							auto& parent = **state.parents.rbegin();
@@ -707,6 +1130,7 @@ namespace rlib
 								if (!parent.isNull()) throw ParseException("", state.json, state.it);
 								parent.ensureMap();							// オブジェクトに設定
 							}
+							if (state.parents.size() > state.opt.maxDepth) throw ParseException("", state.json, state.it);	// 入れ子が深すぎる
 							state.flags.all = 0;
 							state.flags.objectKey = 1;						// 次トークン(オブジェクトのキー)
 							state.flags.end = 1;							// 次トークン(オブジェクト終了)
@@ -734,6 +1158,7 @@ namespace rlib
 								if (!parent.isNull()) throw ParseException("", state.json, state.it);
 								parent.ensureArray();					// 配列に設定
 							}
+							if (state.parents.size() > state.opt.maxDepth) throw ParseException("", state.json, state.it);	// 入れ子が深すぎる
 							state.flags.all = 0;						// 次トークン
 							state.flags.bBegin = true;					// オブジェクトあるいは配列の開始
 							state.flags.value = 2;						// 配列の中の値
@@ -775,76 +1200,8 @@ namespace rlib
 							state.setValue(JsonT(nullptr));
 						} },
 
-						{ "\"", [](State& state) {		// 文字列
-							const string sText = [&]() {			// 文字列デコード
-								string result;
-								static const std::regex re("^(.*?)"	"("			// (1) (2)
-									R"(\\u([dD][89abAB][0-9a-fA-F]{2})\\u([dD][c-fC-F][0-9a-fA-F]{2}))"	"|"		// UTF-16 文字コード サロゲートペア  (3)(4)
-									R"(\\u([0-9a-fA-F]{4}))"											"|"		// UTF-16 文字コード (5)
-									R"((\\.))"					"|"				// エスケープ (6)
-									R"(")"						")");
-								while (true) {
-									std::match_results<stringtype::const_iterator> m;
-									if (!regex_search(state.it, state.itLineEnd, m, re)) throw ParseException("", state.json, state.it);
-									state.it = m[0].second;
-									result += m[1].str();
-									const string sToken = m[2].str();
-									if (sToken == "\"") break;				// 文字列終了？
-
-									if (m[6].length() > 0) {				// エスケープ文字
-										static const std::map<string, string> mapReplace{
-											{ R"(\")",	"\"" },
-											{ R"(\\)",	"\\" },
-											{ R"(\/)",	"/" },
-											{ R"(\b)",	"\b" },
-											{ R"(\f)",	"\f" },
-											{ R"(\n)",	"\n" },
-											{ R"(\r)",	"\r" },
-											{ R"(\t)",	"\t" },
-										};
-										const auto i = mapReplace.find(m[6].str());
-										if (i == mapReplace.end()) throw ParseException("", state.json, state.it);
-										result += i->second;
-										continue;
-									}
-
-									// "\uxxxx" UTF-16 文字コード
-									const string u16a = m[3].str();			// 文字コード(サロゲートペア上位)
-									const string u16b = m[4].str();			// 文字コード(サロゲートペア下位)
-									const string u16 = m[5].str();			// 文字コード(非サロゲートペア)
-									const std::vector<char16_t> c = u16.empty() ?
-										std::vector<char16_t>{static_cast<char16_t>(stoi(u16a, nullptr, 16)), static_cast<char16_t>(stoi(u16b, nullptr, 16))} :
-										std::vector<char16_t>{ static_cast<char16_t>(stoi(u16,nullptr,16)) };
-									const auto su16 = std::u16string(&c[0], c.size());
-#ifdef _MSC_VER
-#pragma warning(push)
-#pragma warning(disable : 4996)
-									const string su8 = std::wstring_convert<std::codecvt_utf8_utf16<uint16_t>, uint16_t>().to_bytes(reinterpret_cast<const uint16_t*>(su16.data()), reinterpret_cast<const uint16_t*>(su16.data() + su16.size()));	// UTF16 → UTF8 (範囲指定。c_str() だと \u0000 で終端と見なされて空になる)
-#pragma warning(pop)
-#else
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-									const string su8 = std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t>().to_bytes(su16.data(), su16.data() + su16.size());	// UTF16 → UTF8 (範囲指定。c_str() だと \u0000 で終端と見なされて空になる)
-#pragma GCC diagnostic pop
-#endif
-									result += su8;
-								}
-								return result;
-							}();
-
-							if (state.flags.objectKey == 1) {					// 処理したのはオブジェクトのキーなら
-								auto& parent = **state.parents.rbegin();
-								assert(parent.isType(Type::Map));
-								auto& v = parent[sText];
-								v.clear();									// 2度目以降の登場は後勝ち(JSONの仕様)
-								state.parents.push_back(&v);
-								state.flags.all = 0;						// 次トークン
-								state.flags.objectKey = 2;					// オブジェクトのキーの後のコロン
-								return;
-							}
-
-							state.setValue(JsonT(sText));
-						} },
+						{ "\"", parseString },		// 文字列
+						{ "'", parseString },		// 文字列 (singleQuote 有効時のみ、トークンとして現れる)
 
 					};
 					const auto i = mapToken.find(sToken);
@@ -856,8 +1213,30 @@ namespace rlib
 					// それ以外は数値
 					state.setValue(
 						[&] {
+						const bool neg = sToken[0] == '-';
+						const string body = (sToken[0] == '-' || sToken[0] == '+') ? sToken.substr(1) : sToken;	// 符号を除いた部分
+						if (body == "Infinity") return JsonT(neg ? -std::numeric_limits<double>::infinity() : std::numeric_limits<double>::infinity());
+						if (body == "NaN") return JsonT(std::numeric_limits<double>::quiet_NaN());
+						if (body.size() > 2 && body[0] == '0' && (body[1] == 'x' || body[1] == 'X')) {	// 16進数
+							std::uintmax_t n = 0;
+							double d = 0;
+							bool overflow = false;
+							for (size_t i = 2; i < body.size(); i++) {
+								const unsigned v = body[i] <= '9' ? static_cast<unsigned>(body[i] - '0') : static_cast<unsigned>((body[i] | 0x20) - 'a' + 10);
+								d = d * 16 + v;
+								if (n > ((std::numeric_limits<std::uintmax_t>::max)() - v) / 16) overflow = true;
+								else n = n * 16 + v;
+							}
+							if (!overflow) {				// 整数に収まるなら整数
+								const auto imax = static_cast<std::uintmax_t>((std::numeric_limits<std::intmax_t>::max)());
+								if (!neg && n <= imax) return JsonT(static_cast<std::intmax_t>(n));
+								if (neg && n <= imax) return JsonT(-static_cast<std::intmax_t>(n));
+								if (neg && n == imax + 1) return JsonT((std::numeric_limits<std::intmax_t>::min)());
+							}
+							return JsonT(neg ? -d : d);		// 収まらないなら double
+						}
 						std::smatch m;
-						static const std::regex r("^-?[0-9]+$");
+						static const std::regex r("^[+-]?[0-9]+$");
 						if (regex_search(sToken, m, r)) {	// 整数なら
 							try {
 								return JsonT(static_cast<intmax_t>(stoll(sToken)));
@@ -873,7 +1252,7 @@ namespace rlib
 			} catch (...) {
 				throw;
 			}
-			return state.result;
+			return std::move(state.result);
 		}
 #ifdef __cpp_lib_char8_t
 		static JsonT parse(const std::u8string_view& sJson, const ParseOptions& opt = ParseOptions()) noexcept(false) {
@@ -884,12 +1263,27 @@ namespace rlib
 		// JSON文字列を出力
 		struct Stringify {
 			struct Format {
+				// 出力する構文
+				//   Json :	JSON。JavaScript の JSON.stringify() に合わせる。
+				//			NaN, Infinity, -Infinity は表現できないので null を出力する。
+				//   Json5 :	JSON5。NaN, Infinity, -Infinity をそのまま出力する。
+				enum class Syntax {
+					Json,
+					Json5,
+				};
 				std::string	lf;
 				std::string	indent;
 				std::string	colon = ":";
+				Syntax		syntax = Syntax::Json;
 
 				Format() {}
-				Format(const std::string& lf_, const std::string& indent_, const std::string& colon_) :lf(lf_), indent(indent_), colon(colon_) {}
+				Format(const std::string& lf_, const std::string& indent_, const std::string& colon_, Syntax syntax_ = Syntax::Json) :lf(lf_), indent(indent_), colon(colon_), syntax(syntax_) {}
+				// JSON5 で出力する (改行・インデントなし)
+				static Format json5() {
+					Format f;
+					f.syntax = Syntax::Json5;
+					return f;
+				}
 			};
 			static const Format standard;
 
@@ -952,7 +1346,13 @@ namespace rlib
 						os << std::boolalpha << j.m_bool;
 						break;
 					case Type::Float:
-						os << j.m_float;
+						if (std::isfinite(j.m_float)) {
+							os << j.m_float;
+						} else if (f.syntax == Stringify::Format::Syntax::Json5) {		// JSON5: NaN, Infinity, -Infinity
+							os << (std::isnan(j.m_float) ? "NaN" : (j.m_float < 0 ? "-Infinity" : "Infinity"));
+						} else {												// JSON: 表現できないので null (JavaScript の JSON.stringify() と同じ)
+							os << "null";
+						}
 						break;
 					case Type::Int:
 						os << j.m_int;
@@ -996,3 +1396,5 @@ namespace rlib
 	template <class T> const typename JsonT<T>::Stringify::Format	JsonT<T>::Stringify::standard("\n", "  ", ": ");
 	typedef JsonT<> Json;
 }
+
+#undef RLIB_JSON_UTF16_CODECVT
